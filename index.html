@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Chess practice coach</title>
+  <meta name="description" content="Point your phone at a real chess board. The coach follows the game and shows the best move.">
+  <meta name="theme-color" content="#0f4a3c">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2 2'%3E%3Cpath fill='%230f4a3c' d='M0 0h2v2H0z'/%3E%3Cpath fill='%23ffb000' d='M0 0h1v1H0zM1 1h1v1H1z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="vendor/pieces/cburnett.css">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body data-screen="setup">
+
+<main id="setup">
+  <h1>Chess practice coach</h1>
+  <p class="lead">Point your phone at a real board. The coach follows every move and shows you the best one.</p>
+  <form id="setup-form">
+    <fieldset>
+      <legend>You play</legend>
+      <label><input type="radio" name="side" value="w" checked><span><i class="pc white king"></i>White</span></label>
+      <label><input type="radio" name="side" value="b"><span><i class="pc black king"></i>Black</span></label>
+    </fieldset>
+    <fieldset>
+      <legend>Show the best move</legend>
+      <label><input type="radio" name="reveal" value="now" checked><span>Right away</span></label>
+      <label><input type="radio" name="reveal" value="tap"><span>When I tap</span></label>
+    </fieldset>
+    <button class="main" value="camera">Start with camera</button>
+    <button class="plain" value="manual">Enter moves by hand</button>
+    <button class="plain" value="resume" id="resume" hidden>Continue last game</button>
+  </form>
+  <p class="note">Set up the pieces in the starting position first. For practice games: keep the phone where both players can see it.</p>
+</main>
+
+<main id="align">
+  <div class="stage">
+    <video id="video" playsinline muted></video>
+    <svg id="corners" preserveAspectRatio="xMidYMid meet" aria-label="Board corners"></svg>
+    <canvas id="loupe" width="220" height="220" hidden></canvas>
+  </div>
+  <div class="align-panel">
+    <h2>Fit the grid to the board</h2>
+    <p id="align-help">Drag the four dots to the outer corners of the 64 squares, not the wooden edge. Then check that White and Black are at the right ends.</p>
+    <div class="row">
+      <button class="plain" id="turn">Turn grid</button>
+      <button class="main" id="watch">Start watching</button>
+    </div>
+    <button class="plain" id="align-cancel">Back</button>
+  </div>
+</main>
+
+<main id="game">
+  <section id="coach" aria-live="polite">
+    <p id="coach-top"></p>
+    <button id="reveal" class="main" hidden>Show best move</button>
+    <p id="best"></p>
+    <p id="best-words"></p>
+    <p id="line"></p>
+  </section>
+
+  <div id="board" role="group" aria-label="Chess board"></div>
+
+  <section id="side">
+    <div id="alert" role="alert" hidden>
+      <p id="alert-text"></p>
+      <div class="row" id="alert-actions"></div>
+    </div>
+    <div id="watcher">
+      <div id="thumb"><svg id="thumb-grid" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg></div>
+      <p id="status"></p>
+      <button class="plain" id="refit">Refit grid</button>
+    </div>
+    <p id="feedback"></p>
+    <ol id="moves" aria-label="Moves played"></ol>
+    <div class="row">
+      <button class="plain" id="undo">Undo move</button>
+      <button class="plain" id="voice" aria-pressed="false">Say moves aloud</button>
+      <button class="plain" id="new">New game</button>
+    </div>
+  </section>
+</main>
+
+<dialog id="promotion">
+  <p>Which piece did the pawn become?</p>
+  <form method="dialog" class="row">
+    <button value="q" aria-label="Queen"><i class="pc queen"></i></button>
+    <button value="r" aria-label="Rook"><i class="pc rook"></i></button>
+    <button value="b" aria-label="Bishop"><i class="pc bishop"></i></button>
+    <button value="n" aria-label="Knight"><i class="pc knight"></i></button>
+  </form>
+</dialog>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

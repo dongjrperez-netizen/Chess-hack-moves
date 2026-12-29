@@ -82,6 +82,7 @@ async function withCamera() {
   for (const san of ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nd4', 'Nxe5']) {
     played.push(san);
     if (san === 'Nxe5') await page.waitForFunction(() => document.getElementById('line').textContent);
+    if (san === 'Nc6') await page.waitForTimeout(12000); // the friend thinks for a while
     await page.evaluate((s) => friendPlays(s), san);
     const ok = await page.waitForFunction((want) => [...document.querySelectorAll('#moves li')].map((l) => l.textContent.replace(/^\d+\. /, '')).join(' ') === want, played.join(' '), { timeout: 6000 }).then(() => true, () => false);
     check(`sees ${san}`, ok, `${await text(page, 'moves')} / ${await text(page, 'status')}`);

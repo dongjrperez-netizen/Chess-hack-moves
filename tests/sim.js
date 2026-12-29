@@ -148,7 +148,15 @@ export class Sim {
     }
     // A phone's automatic exposure wanders.
     const gain = 1 + this.exposure * Math.sin(this.ticks * 0.3 + (this.shake ? 0 : this.ticks++ * 0.3));
+    // shadow: 0..1, a soft shadow (someone leaning in) lying over part of the picture.
+    const dim = this.shadow ? (x, y) => 1 - 0.45 * this.shadow / (1 + Math.exp((x + y * 0.5 - width * 0.62) / (width * 0.05))) : null;
     const image = new ImageData(new Uint8ClampedArray(this.clean.data), width, height);
+    if (dim) {
+      for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i += 4) {
+        const k = dim(x, y);
+        for (let c = 0; c < 3; c++) image.data[i + c] *= k;
+      }
+    }
     for (let i = 0; i < image.data.length; i++) if (i % 4 < 3) image.data[i] = image.data[i] * gain + (random() + random() - 1) * noise * 2;
     ctx.putImageData(image, 0, 0);
     return image.data;

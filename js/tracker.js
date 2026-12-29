@@ -23,7 +23,7 @@ const FAINT = 0.24;
 const ACCEPT = 0.42, MARGIN = 0.07;    // overlap needed, and lead over the runner-up
 const EXPLAINED = 0.6;                 // share of the change a single move should account for
 const PART_SEEN = 0.2;                 // a move loses score when one of its squares shows less
-const ASK_AFTER = 4, LOST_AFTER = 16;  // still frames before asking, or giving up
+const ASK_AFTER = 4, LOST_AFTER = 28;  // still frames before asking, or giving up
 
 /** Piece index per square (0-63, a1 = 0, h8 = 63), or -1. */
 export function placement(fen) {
@@ -122,6 +122,7 @@ export class Tracker {
     if (!this.last) this.steady.setReference(raw);
     else if (!this.steady.follow(raw)) {
       this.still = 0;
+      this.disturbed = true;
       this.#resetCounters();
       return { type: 'moving' };
     }
@@ -130,6 +131,7 @@ export class Tracker {
     this.last = frame;
     if (moving) {
       this.still = 0;
+      this.disturbed = true;
       this.#resetCounters();
       return { type: 'moving' };
     }
@@ -153,8 +155,17 @@ export class Tracker {
 
   #look() {
     const mass = this.#difference(this.avg, this.reference);
-    if (mass < this.squareArea * 0.12) {
-      this.#absorb();
+    const same = mass < this.squareArea * 0.12;
+    // A move needs a hand. If nothing has moved since the board last looked right, any
+    // change is only the light, however long the player thinks: take it in. A hand that
+    // blends into the board can slip by, so never take in what resembles a move.
+    if (!same && !this.disturbed) {
+      const candidates = this.expected ? [this.expected.entry] : this.current.moves;
+      this.disturbed = candidates.some((m) => this.#overlap(m, this.diff, mass).score > FAINT / 2);
+    }
+    if (same || !this.disturbed) {
+      this.#absorb(!this.disturbed);
+      this.disturbed = false;
       this.#resetCounters();
       return { type: this.expected ? 'expecting' : 'watching' };
     }
@@ -282,18 +293,20 @@ export class Tracker {
 
   #keepReference() {
     this.reference = Float32Array.from(this.avg);
+    this.disturbed = false;
     this.steady.setReference(this.reference);
   }
 
   /** The board's corners in the latest frame, following a phone that sways. */
   get liveCorners() { return this.corners.map((c) => this.steady.locate(c)); }
 
-  /** Drift slowly with the light, except where something looks different. */
-  #absorb() {
+  /** Drift with the light; unless `all`, not where something looks different. */
+  #absorb(all) {
     const { reference, avg, diff } = this;
+    const rate = all ? 0.3 : 0.08;
     for (const p of this.region) {
-      if (diff[p] > 0.3) continue;
-      for (let i = p * 3; i < p * 3 + 3; i++) reference[i] += (avg[i] - reference[i]) * 0.08;
+      if (!all && diff[p] > 0.3) continue;
+      for (let i = p * 3; i < p * 3 + 3; i++) reference[i] += (avg[i] - reference[i]) * rate;
     }
   }
 
@@ -365,6 +378,7 @@ export class Tracker {
     for (const shapes of this.silhouettes) for (const p of shapes[4]) inside[p] = 1;
     this.region = Int32Array.from(inside.keys()).filter((p) => inside[p]);
     this.squareArea = boardPixels.length / 64;
+    this.cell = Math.max(8, Math.sqrt(this.squareArea) * 1.3);
   }
 
   // --- comparing ----------------------------------------------------------------------
@@ -415,31 +429,53 @@ export class Tracker {
     return rival && best.score - rival.score < MARGIN ? null : best;
   }
 
-  /** Fills this.diff with 0..1 change per pixel, ignoring overall light changes. */
+  /**
+   * Fills this.diff with 0..1 change per pixel. Brightness is compared relative to the
+   * surroundings, so a lamp or a soft shadow falling over part of the board is no change.
+   */
   #difference(now, then) {
-    const { diff, region } = this;
-    const gain = [1, 1, 1];
-    for (let c = 0; c < 3; c++) {
-      const bins = new Uint32Array(400);
-      let n = 0;
-      for (let k = 0; k < region.length; k += 3) {
-        const i = region[k] * 3 + c;
+    const { diff, region, width } = this;
+    const cell = this.cell, across = Math.ceil(width / cell) + 1, down = Math.ceil(this.height / cell) + 1;
+    const nodes = across * down, BINS = 100;
+    // Median brightness ratio around each node of a coarse grid. A piece covers less than
+    // half of such a neighbourhood, so it does not sway the median.
+    const bins = new Uint16Array(nodes * 3 * BINS), counts = new Uint32Array(nodes * 3);
+    for (let k = 0; k < region.length; k += 2) {
+      const p = region[k], x = p % width, y = (p / width) | 0;
+      const cx = Math.round(x / cell), cy = Math.round(y / cell);
+      for (let c = 0; c < 3; c++) {
+        const i = p * 3 + c;
         if (then[i] < 25) continue;
-        bins[Math.min(399, ((now[i] / then[i]) * 200) | 0)]++;
-        n++;
+        const bin = Math.min(BINS - 1, ((now[i] / then[i]) * 50) | 0);
+        for (let ny = Math.max(0, cy - 1); ny <= Math.min(down - 1, cy + 1); ny++) {
+          for (let nx = Math.max(0, cx - 1); nx <= Math.min(across - 1, cx + 1); nx++) {
+            const n = (ny * across + nx) * 3 + c;
+            bins[n * BINS + bin]++;
+            counts[n]++;
+          }
+        }
       }
-      let sum = 0, b = 0;
-      while (b < 400 && (sum += bins[b]) < n / 2) b++;
-      if (n) gain[c] = (b + 0.5) / 200;
     }
+    const gains = new Float32Array(nodes * 3).fill(1);
+    for (let n = 0; n < gains.length; n++) {
+      if (counts[n] < 30) continue;
+      let sum = 0, b = 0;
+      while ((sum += bins[n * BINS + b]) < counts[n] / 2) b++;
+      const inBin = bins[n * BINS + b];
+      gains[n] = (b + 1 - (sum - counts[n] / 2) / inBin) / 50;
+    }
+    const gainAt = (x, y, c) => {
+      const u = x / cell, v = y / cell, i = u | 0, j = v | 0, a = u - i, b = v - j, n = (j * across + i) * 3 + c;
+      return (gains[n] * (1 - a) + gains[n + 3] * a) * (1 - b) + (gains[n + across * 3] * (1 - a) + gains[n + across * 3 + 3] * a) * b;
+    };
     diff.fill(0);
     let mass = 0;
     for (const p of region) {
-      const i = p * 3;
+      const i = p * 3, x = p % width, y = (p / width) | 0;
       const d = Math.max(
-        Math.abs(now[i] - then[i] * gain[0]),
-        Math.abs(now[i + 1] - then[i + 1] * gain[1]),
-        Math.abs(now[i + 2] - then[i + 2] * gain[2]),
+        Math.abs(now[i] - then[i] * gainAt(x, y, 0)),
+        Math.abs(now[i + 1] - then[i + 1] * gainAt(x, y, 1)),
+        Math.abs(now[i + 2] - then[i + 2] * gainAt(x, y, 2)),
       );
       const v = d <= DIFF_LOW ? 0 : d >= DIFF_HIGH ? 1 : (d - DIFF_LOW) / (DIFF_HIGH - DIFF_LOW);
       diff[p] = v;

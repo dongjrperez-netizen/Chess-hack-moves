@@ -420,7 +420,9 @@ async function keepAwake() {
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* not allowed on low battery */ }
 }
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && looking) keepAwake();
+  if (document.hidden || !looking) return;
+  keepAwake();
+  camera.video.play().catch(() => {}); // some phones pause it while the screen is off
 });
 
 function save() {

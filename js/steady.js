@@ -52,9 +52,46 @@ export class Steady {
 
   /** Lines a frame up with the reference. Returns false when it cannot be matched. */
   follow(picture) {
-    const { points, rows, target, width: w, height: h, half } = this;
     const grey = this.#soften(this.#grey(picture));
-    let warp = this.warp, gain = 1, offset = 0, spread = 25, agreeing = 0;
+    if (!this.missing && this.#refine(grey, this.warp)) return true;
+    // The view jumped or was blocked: look for the board around where it was.
+    this.missing = !this.#search(grey).some((start) => this.#refine(grey, start));
+    return !this.missing;
+  }
+
+  /** Best few shifts of the picture, by correlation with the reference. */
+  #search(grey) {
+    const { points, target, width: w, height: h, half, warp } = this;
+    const found = [];
+    const reach = Math.round(half * 0.35), step = 5;
+    const sample = [];
+    for (let k = 0; k < points.length; k += 7) sample.push([points[k] % w, (points[k] / w) | 0, target[k]]);
+    for (const base of [warp, [1, 0, 0, 0, 1, 0, 0, 0, 1]]) {
+      const here = sample.map(([px, py, t]) => {
+        const x = (px - w / 2) / half, y = (py - h / 2) / half, d = base[6] * x + base[7] * y + base[8];
+        return [((base[0] * x + base[1] * y + base[2]) / d) * half + w / 2, ((base[3] * x + base[4] * y + base[5]) / d) * half + h / 2, t];
+      });
+      for (let dy = -reach; dy <= reach; dy += step) {
+        for (let dx = -reach; dx <= reach; dx += step) {
+          let n = 0, a = 0, b = 0, aa = 0, bb = 0, ab = 0;
+          for (const [px, py, t] of here) {
+            const x = (px + dx) | 0, y = (py + dy) | 0;
+            if (x < 0 || y < 0 || x >= w || y >= h) continue;
+            const g = grey[y * w + x];
+            n++; a += g; b += t; aa += g * g; bb += t * t; ab += g * t;
+          }
+          if (n < here.length * 0.6) continue;
+          const match = (n * ab - a * b) / Math.sqrt((n * aa - a * a) * (n * bb - b * b) + 1);
+          found.push({ match, start: multiply([1, 0, dx / half, 0, 1, dy / half, 0, 0, 1], base) });
+        }
+      }
+    }
+    return found.filter((f) => f.match > 0.35).sort((a, b) => b.match - a.match).slice(0, 3).map((f) => f.start);
+  }
+
+  #refine(grey, start) {
+    const { points, rows, target, width: w, height: h, half } = this;
+    let warp = start, gain = 1, offset = 0, spread = 25, agreeing = 0;
     const residual = new Float64Array(points.length);
     for (let round = 0; round < ROUNDS; round++) {
       const m = Array.from({ length: 10 }, () => new Array(11).fill(0));
@@ -100,8 +137,9 @@ export class Steady {
       warp = multiply(warp, invert([1 + s[0], s[1], s[2], s[3], 1 + s[4], s[5], s[6], s[7], 1]));
       if (Math.max(...s.slice(0, 8).map(Math.abs)) * half < 0.03) break;
     }
-    const centreShift = Math.hypot(warp[2] - this.warp[2], warp[5] - this.warp[5]);
-    if (!warp.every(Number.isFinite) || agreeing < 0.4 || centreShift > 0.2 || Math.abs(warp[0] - 1) > 0.5) return false;
+    const centreShift = Math.hypot(warp[2] - start[2], warp[5] - start[5]);
+    // A bare table also "fits" if brightness may be scaled away, hence the gain limits.
+    if (!warp.every(Number.isFinite) || agreeing < 0.4 || spread > 60 || gain < 0.35 || gain > 2.8 || centreShift > 0.2 || Math.abs(warp[0] - 1) > 0.5) return false;
     this.warp = warp;
     return true;
   }

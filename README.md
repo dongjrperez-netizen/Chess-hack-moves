@@ -8,12 +8,12 @@ It is made for practice games where your opponent knows the coach is on. Using a
 
 ## Playing
 
-1. Set up the pieces in the starting position, and stand the phone where it sees the whole board from above at an angle. A side view, about 45° or steeper, works well. The phone must not move during the game.
+1. Set up the pieces in the starting position, and stand the phone where it sees the whole board from above at an angle. A side view, about 45° or steeper, works well. A stand is best. A little sway or a bump is fine, but the board must stay in the picture.
 2. Choose your colour and tap **Start with camera**.
 3. Drag the four dots to the corners of the 64 squares, check that White and Black are at the right ends, and tap **Start watching**.
 4. Play. Take your hand away after each move so the camera can see the board.
 
-If a move is read wrong, tap **Undo move**, or tap the right move on the screen. You can also take a move back on the real board and the site will notice. When castling, move the king first.
+You can also enter a move on the screen first and then make it on the real board. If a move is read wrong, tap **Undo move**, or tap the right move on the screen. You can also take a move back on the real board and the site will notice. When castling, move the king first.
 
 ## Putting it online
 
@@ -23,7 +23,7 @@ To run it on a computer: `npm start`, then open http://localhost:8080.
 
 ## How it follows the game
 
-It never tries to recognise pieces, which is unreliable from photos. It always knows the position, so for each legal move it predicts which pixels should change, including tall pieces that lean over other squares, and picks the move that fits what the camera saw. When two moves fit equally well it asks. The code is in `js/tracker.js`.
+It never tries to recognise pieces, which is unreliable from photos. It always knows the position, so for each legal move it predicts which pixels should change, including tall pieces that lean over other squares, and picks the move that fits what the camera saw. When two moves fit equally well it asks. Every frame is first lined up with the last known picture, so a swaying phone does not look like moving pieces. The code is in `js/tracker.js` and `js/steady.js`.
 
 ## Tests
 

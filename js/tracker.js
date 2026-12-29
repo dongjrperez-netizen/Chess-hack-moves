@@ -1,5 +1,6 @@
 import { Chess } from '../vendor/chess.js';
 import { cameraFromCorners, convexHull, fillPolygon } from './geometry.js';
+import { Steady } from './steady.js';
 
 /*
  * Follows a game on a real board from camera frames.
@@ -16,7 +17,7 @@ const PIECES = 'PRNBQKprnbqk';
 
 const DIFF_LOW = 7, DIFF_HIGH = 24;   // colour difference counted as "no change" / "changed"
 const MOTION_DIFF = 18;                // per-pixel difference that counts as movement
-const MOTION_SHARE = 0.004;            // share of the board area that may flicker while still
+const MOTION_SHARE = 0.003;            // share of the board area that may flicker while still
 const STILL_FRAMES = 3;                // frames without movement before we look
 const FAINT = 0.24;
 const ACCEPT = 0.42, MARGIN = 0.07;    // overlap needed, and lead over the runner-up
@@ -49,6 +50,8 @@ export class Tracker {
     this.elevation = (Math.atan2(z, Math.hypot(x - 4, y - 4)) * 180) / Math.PI;
     this.#buildSilhouettes(camera);
     this.#buildRegion(corners);
+    this.corners = corners;
+    this.steady = new Steady(width, height, this.region);
     this.last = null;
     this.avg = null;
     this.still = 0;
@@ -59,8 +62,32 @@ export class Tracker {
 
   /** Tells the tracker the current position. The next still frame becomes its reference. */
   setPosition(fen) {
+    this.expected = null;
     this.current = this.#describe(fen);
     this.reference = null;
+    this.previous = null;
+    this.#resetCounters();
+  }
+
+  /**
+   * The player entered a move on the screen. The real board may show it already, or the
+   * player may still have to make it; in that case wait for it before following the reply.
+   */
+  enter(from, to, fenAfter) {
+    const entry = this.current?.moves.find(({ move }) => move.from === from && move.to === to);
+    if (!entry || !this.reference || !this.avg || this.expected || this.reported) {
+      this.expected = null;
+      this.setPosition(fenAfter);
+      return;
+    }
+    const mass = this.#difference(this.avg, this.reference);
+    const { score } = this.#overlap(entry, this.diff, mass);
+    if (score >= FAINT) {
+      this.#advance([entry.move]);
+      this.adopt(fenAfter);
+      return;
+    }
+    this.expected = { entry, fenAfter };
     this.previous = null;
     this.#resetCounters();
   }
@@ -72,6 +99,8 @@ export class Tracker {
 
   /** The board as seen now matches the known position; look at it afresh. */
   resync() {
+    if (this.expected) this.adopt(this.expected.fenAfter);
+    this.expected = null;
     this.reference = null;
     this.previous = null;
     this.#resetCounters();
@@ -85,10 +114,18 @@ export class Tracker {
    *  {type:'replace', move}     the last move was really this one (piece slid further)
    *  {type:'undo'}              the last move was taken back
    *  {type:'ask', moves}        cannot tell which of these was played
+   *  {type:'expecting'}         waiting for a move entered on the screen to be made for real
    *  {type:'lost'}              the board changed in a way no legal move explains
    */
   push(rgba) {
-    const frame = this.#blur(rgba);
+    const raw = this.#blur(rgba);
+    if (!this.last) this.steady.setReference(raw);
+    else if (!this.steady.follow(raw)) {
+      this.still = 0;
+      this.#resetCounters();
+      return { type: 'moving' };
+    }
+    const frame = this.steady.apply(raw, this.region);
     const moving = !this.last || this.#motion(frame, this.last) > MOTION_SHARE;
     this.last = frame;
     if (moving) {
@@ -102,7 +139,7 @@ export class Tracker {
     if (this.still < STILL_FRAMES) return { type: 'moving' };
 
     if (!this.reference) {
-      this.reference = Float32Array.from(this.avg);
+      this.#keepReference();
       return { type: 'watching', ready: true };
     }
     return this.#look();
@@ -119,8 +156,9 @@ export class Tracker {
     if (mass < this.squareArea * 0.12) {
       this.#absorb();
       this.#resetCounters();
-      return { type: 'watching' };
+      return { type: this.expected ? 'expecting' : 'watching' };
     }
+    if (this.expected) return this.#lookForExpected(mass);
     const ranked = this.#rank(this.current, this.diff, mass);
     const [first, second] = ranked;
 
@@ -157,11 +195,38 @@ export class Tracker {
       this.reported = true;
       return { type: 'ask', moves: ranked.filter((r) => r.score > first.score - MARGIN * 1.5).slice(0, 3).map((r) => r.move) };
     }
-    if (!this.reported && this.waited >= LOST_AFTER && mass > this.squareArea * 0.35) {
+    if (!this.reported && this.waited >= LOST_AFTER && this.#solidChange() > this.squareArea * 0.25) {
       this.reported = true;
       return { type: 'lost' };
     }
     return { type: this.reported ? 'waiting' : 'watching' };
+  }
+
+  #lookForExpected(mass) {
+    const { entry, fenAfter } = this.expected;
+    const seen = this.#overlap(entry, this.diff, mass);
+    if (seen.score >= FAINT && (seen.explained >= EXPLAINED || this.waited >= ASK_AFTER)) {
+      if (!this.#steady('expected')) return { type: 'expecting' };
+      this.expected = null;
+      this.#advance([entry.move]);
+      this.adopt(fenAfter);
+      return { type: 'watching' };
+    }
+    this.streak = null;
+    this.waited++;
+    if (this.waited === ASK_AFTER) {
+      const pair = this.#rankPairs(mass, [entry]);
+      if (pair && pair.score > seen.score + MARGIN) {
+        this.expected = null;
+        this.#advance(pair.moves);
+        return { type: 'moves', moves: [pair.moves[1]] };
+      }
+    }
+    if (!this.reported && this.waited >= LOST_AFTER && this.#solidChange() > this.squareArea * 0.25) {
+      this.reported = true;
+      return { type: 'lost' };
+    }
+    return { type: this.reported ? 'waiting' : 'expecting' };
   }
 
   /** Require the same answer on two looks in a row. */
@@ -180,7 +245,7 @@ export class Tracker {
         key: 'undo',
         commit: () => {
           this.current = this.previous;
-          this.reference = Float32Array.from(this.avg);
+          this.#keepReference();
           this.previous = null;
           this.#resetCounters();
           return { type: 'undo' };
@@ -196,7 +261,7 @@ export class Tracker {
         commit: () => {
           const { previous } = this;
           this.current = this.#describe(best.move.after);
-          this.reference = Float32Array.from(this.avg);
+          this.#keepReference();
           this.previous = { ...previous, played: best.move };
           this.#resetCounters();
           return { type: 'replace', move: best.move };
@@ -211,9 +276,17 @@ export class Tracker {
     // With two moves at once there is no picture of the position in between.
     this.previous = moves.length === 1 ? { ...this.current, reference: this.reference, played: moves[0] } : null;
     this.current = this.#describe(moves.at(-1).after);
-    this.reference = Float32Array.from(this.avg);
+    this.#keepReference();
     this.#resetCounters();
   }
+
+  #keepReference() {
+    this.reference = Float32Array.from(this.avg);
+    this.steady.setReference(this.reference);
+  }
+
+  /** The board's corners in the latest frame, following a phone that sways. */
+  get liveCorners() { return this.corners.map((c) => this.steady.locate(c)); }
 
   /** Drift slowly with the light, except where something looks different. */
   #absorb() {
@@ -315,10 +388,10 @@ export class Tracker {
     return { score: (weakest * 2 * hit) / (pixels.length + mass), explained: hit / mass };
   }
 
-  #rankPairs(mass) {
+  #rankPairs(mass, only) {
     const { diff } = this;
     // A first move must at least have vacated its square.
-    const firsts = this.current.moves
+    const firsts = (only ?? this.current.moves)
       .map((m) => {
         let hit = 0;
         for (const p of m.pixels) hit += diff[p];
@@ -375,11 +448,24 @@ export class Tracker {
     return mass;
   }
 
-  #motion(a, b) {
+  /** Changed area, not counting the thin outlines a nudged phone leaves around pieces. */
+  #solidChange() {
+    const { diff, width: w } = this;
     let n = 0;
     for (const p of this.region) {
-      const i = p * 3 + 1;
-      if (Math.abs(a[i] - b[i]) > MOTION_DIFF) n++;
+      if (diff[p] > 0.5 && diff[p - 2] > 0.5 && diff[p + 2] > 0.5 && diff[p - 2 * w] > 0.5 && diff[p + 2 * w] > 0.5) n++;
+    }
+    return n;
+  }
+
+  #motion(a, b) {
+    let n = 0, sumA = 0, sumB = 0;
+    for (const p of this.region) { sumA += a[p * 3 + 1]; sumB += b[p * 3 + 1]; }
+    const gain = sumB ? sumA / sumB : 1; // exposure may change between frames
+    const differs = (p) => Math.abs(a[p * 3 + 1] - b[p * 3 + 1] * gain) > MOTION_DIFF;
+    for (const p of this.region) {
+      // Hands and pieces are solid; the thin outlines left by a swaying phone are not.
+      if (differs(p) && differs(p - 2) && differs(p + 2) && differs(p - 2 * this.width) && differs(p + 2 * this.width)) n++;
     }
     return n / this.region.length;
   }

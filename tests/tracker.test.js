@@ -19,6 +19,10 @@ const VIEWS = [
   { name: 'from the side', azimuth: 90, elevation: 50 },
   { name: 'corner, dim', azimuth: 35, elevation: 40, noise: 9 },
   { name: 'high up', azimuth: 0, elevation: 75 },
+  { name: 'hand-held', azimuth: 0, elevation: 50, shake: 3, only: 'opera' },
+  { name: 'hand-held side', azimuth: 90, elevation: 50, shake: 5, only: 'passant' },
+  { name: 'exposure wanders', azimuth: 0, elevation: 50, exposure: 0.12, only: 'opera' },
+  { name: 'held upright', azimuth: 0, elevation: 50, distance: 21, shake: 2, only: 'mixed' },
   // Lower than the app recommends (it warns): pieces hide each other, so allow a few misses.
   { name: 'low', azimuth: 90, elevation: 38, misses: 2 },
   { name: 'green vinyl, side', azimuth: 270, elevation: 55, light: '#eceadb', dark: '#3e6b4c', white: '#efe6cc', black: '#1b1b1b' },
@@ -28,7 +32,8 @@ const VIEWS = [
 const [, , only, onlyGame] = process.argv;
 let failed = 0;
 const jobs = VIEWS.filter((v) => !only || v.name.includes(only))
-  .flatMap((view) => Object.entries(GAMES).filter(([name]) => !onlyGame || name === onlyGame).map(([name, sans]) => async (page) => {
+  .flatMap((view) => Object.entries(GAMES)
+      .filter(([name]) => (!view.only || view.only === name) && (!onlyGame || name === onlyGame)).map(([name, sans]) => async (page) => {
     const result = await page.evaluate(run, { view, sans: sans.split(' ') });
     const ok = result.errors.length <= (view.misses ?? 0);
     if (!ok) failed++;
@@ -79,7 +84,7 @@ async function run({ view, sans }) {
       const e = tracker.push(frame);
       ms += performance.now() - t;
       looks++;
-      if (!['moving', 'watching', 'waiting'].includes(e.type)) heard.push([e.type, ...(e.moves ?? [e.move]).map((m) => m?.san)].join(' '));
+      if (!['moving', 'watching', 'waiting', 'expecting'].includes(e.type)) heard.push([e.type, ...(e.moves ?? [e.move]).map((m) => m?.san)].join(' '));
     };
     for (const frame of sim.play(move.to, chess.fen(), side)) feed(frame);
     for (let i = 0; i < 12; i++) feed(sim.render(i > 0));
@@ -101,18 +106,18 @@ async function situations() {
   const out = {};
   const after = (...sans) => { const c = new Chess(); sans.forEach((s) => c.move(s)); return c.fen(); };
   const start = new Chess().fen();
-  const scenario = (name, steps, expected) => {
-    const sim = new Sim({ azimuth: 90, elevation: 48 });
+  const scenario = (name, steps, expected, view) => {
+    const sim = new Sim({ azimuth: 90, elevation: 48, ...view });
     sim.set(start);
     const tracker = new Tracker(400, 225, sim.corners());
     tracker.setPosition(start);
     for (let i = 0; i < 6; i++) tracker.push(sim.render(i > 0));
     const heard = [];
     for (const step of steps) {
-      step(sim);
+      step(sim, tracker);
       for (let i = 0; i < 25; i++) {
         const e = tracker.push(sim.render(i > 0));
-        if (!['moving', 'watching', 'waiting'].includes(e.type)) heard.push([e.type, ...(e.moves ?? [e.move]).filter(Boolean).map((m) => m.san)].join(' '));
+        if (!['moving', 'watching', 'waiting', 'expecting'].includes(e.type)) heard.push([e.type, ...(e.moves ?? [e.move]).filter(Boolean).map((m) => m.san)].join(' '));
       }
     }
     out[`${name}: ${heard.join(', ') || 'nothing'}`] = heard.join() === expected.join();
@@ -129,5 +134,13 @@ async function situations() {
   ], ['lost', 'moves Nf3']);
   scenario('straightening a piece', [(sim) => { sim.pieces.get(1).position.x += 0.12; }, to(after('e4'))], ['moves e4']);
   scenario('lights dimmed', [(sim) => { sim.lamp.intensity *= 0.75; sim.ambient.intensity *= 0.8; }, to(after('e4'))], ['moves e4']);
+  const tap = (from, square, fen) => (sim, tracker) => tracker.enter(from, square, fen);
+  scenario('move tapped on the screen first', [tap('e2', 'e4', after('e4')), to(after('e4')), to(after('e4', 'e5'))], ['moves e5']);
+  scenario('tapped first, then both moves made', [tap('e2', 'e4', after('e4')), to(after('e4', 'e5'))], ['moves e5']);
+  scenario('phone nudged between moves', [
+    to(after('e4')),
+    (sim) => { sim.camera.position.x += 0.35; sim.camera.position.z += 0.2; sim.camera.updateMatrixWorld(); },
+    to(after('e4', 'c5')),
+  ], ['moves e4', 'moves c5']);
   return out;
 }

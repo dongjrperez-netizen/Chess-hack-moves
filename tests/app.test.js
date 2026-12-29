@@ -34,7 +34,7 @@ async function withCamera() {
   await page.evaluate(async () => {
     const { Sim } = await import('/tests/sim.js');
     const { Chess } = await import('/vendor/chess.js');
-    const sim = new Sim({ width: 960, height: 540, azimuth: 90, elevation: 50, noise: 3 });
+    const sim = new Sim({ width: 960, height: 540, azimuth: 90, elevation: 50, noise: 3, shake: 4 });
     const chess = new Chess();
     sim.set(chess.fen());
     sim.render();

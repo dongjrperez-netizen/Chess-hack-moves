@@ -24,7 +24,9 @@ export function rng(seed) {
 
 export class Sim {
   constructor({ width = 400, height = 225, azimuth = 0, elevation = 45, distance = 15, fov = 46, noise = 5,
-    light = '#e8d3a8', dark = '#7a4a2a', white = '#e9d9b4', black = '#2a1c16', seed = 1 } = {}) {
+    light = '#e8d3a8', dark = '#7a4a2a', white = '#e9d9b4', black = '#2a1c16', seed = 1,
+    shake = 0, exposure = 0 } = {}) {
+    Object.assign(this, { shake, exposure, ticks: 0 });
     this.random = rng(seed);
     this.noise = noise;
     this.canvas = document.createElement('canvas');
@@ -75,6 +77,14 @@ export class Sim {
     this.camera.position.set(Math.sin(a) * Math.cos(e) * distance, Math.sin(e) * distance, Math.cos(a) * Math.cos(e) * distance);
     this.camera.lookAt(0, 0, 0);
     this.camera.updateMatrixWorld();
+  }
+
+  /** A hand-held phone: slow sway plus tremor, `shake` pixels wide. */
+  #sway() {
+    const t = this.ticks++, { width, height } = this.canvas, { shake, random } = this;
+    const at = (a, b) => shake * (Math.sin(t * a + b) * 0.7 + (random() - 0.5) * 0.6);
+    this.camera.setViewOffset(width, height, at(0.21, 0), at(0.17, 2), width, height);
+    this.camera.rotation.z = (this.tilt ??= this.camera.rotation.z) + at(0.13, 1) * 0.0015;
   }
 
   corners() {
@@ -129,14 +139,17 @@ export class Sim {
   /** Pass still = true to skip drawing the scene again when nothing in it has moved. */
   render(still = false) {
     const { canvas: { width, height }, ctx, random, noise } = this;
-    if (!still || !this.clean) {
+    if (this.shake) this.#sway();
+    if (!still || this.shake || !this.clean) {
       this.ambient.intensity = Math.min(1.9, Math.max(1.3, this.ambient.intensity + (random() - 0.5) * 0.06));
       this.renderer.render(this.scene, this.camera);
       ctx.drawImage(this.renderer.domElement, 0, 0);
       this.clean = ctx.getImageData(0, 0, width, height);
     }
+    // A phone's automatic exposure wanders.
+    const gain = 1 + this.exposure * Math.sin(this.ticks * 0.3 + (this.shake ? 0 : this.ticks++ * 0.3));
     const image = new ImageData(new Uint8ClampedArray(this.clean.data), width, height);
-    for (let i = 0; i < image.data.length; i++) if (i % 4 < 3) image.data[i] += (random() + random() - 1) * noise * 2;
+    for (let i = 0; i < image.data.length; i++) if (i % 4 < 3) image.data[i] = image.data[i] * gain + (random() + random() - 1) * noise * 2;
     ctx.putImageData(image, 0, 0);
     return image.data;
   }

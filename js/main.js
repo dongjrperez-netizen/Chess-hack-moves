@@ -23,6 +23,7 @@ let revealed = false;
 let speak = false;
 let advice = null;       // { fen, best, line, score } for your current turn
 let wakeLock = null;
+let movingSince = null;
 let choosing = false;    // the promotion question is open
 
 // --- screens ------------------------------------------------------------------------------
@@ -114,7 +115,12 @@ $('watch').addEventListener('click', () => {
   beginGame();
   watch();
 });
-$('refit').addEventListener('click', () => align(picker.corners));
+$('refit').addEventListener('click', refit);
+
+/** Opens the grid where the board is now, even if the phone has moved a little. */
+function refit() {
+  align(tracker ? tracker.liveCorners.map((c) => c.map((n) => n / camera.scale)) : picker.corners);
+}
 
 function beginGame() {
   $('watcher').hidden = !tracker;
@@ -170,9 +176,16 @@ function look() {
     return;
   }
   const event = tracker.push(camera.frame().data);
+  drawGrid($('thumb-grid'), tracker.liveCorners.map((c) => c.map((n) => n / camera.scale)), picker.size);
+  movingSince = event.type === 'moving' ? movingSince ?? Date.now() : null;
   const turn = chess.turn() === side ? 'your' : "your friend's";
   switch (event.type) {
-    case 'moving': status('Something is moving over the board.'); return;
+    case 'moving': 
+      status(Date.now() - movingSince < 5000
+        ? 'Something is moving. I read the board once it is still.'
+        : 'The picture is not still. Lean the phone on something and keep hands off the board.');
+      return;
+    case 'expecting': hideAlert(); status('Now make that move on the real board.'); return;
     case 'waiting': return;
     case 'watching':
       if (!$('alert').hidden) hideAlert();
@@ -187,7 +200,7 @@ function look() {
     case 'lost':
       showAlert('The board looks different, but no legal move fits. Tap the move on the screen, or refit the grid if the phone moved.', [
         ['Board matches the screen', () => { tracker.resync(); hideAlert(); }],
-        ['Refit grid', () => align(picker.corners)],
+        ['Refit grid', refit],
       ]);
   }
 }
@@ -206,7 +219,7 @@ async function playByHand(from, to) {
   if (!move) return;
   const promotion = move.promotion && await askPromotion(move.color);
   play({ from, to, promotion }, true);
-  tracker?.setPosition(chess.fen());
+  tracker?.enter(from, to, chess.fen());
   if (tracker && !looking) watch();
   hideAlert();
   refresh();

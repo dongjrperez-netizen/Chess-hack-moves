@@ -16,7 +16,7 @@ export function homographyFromCorners(corners) {
 }
 
 /** Gauss-Jordan on an n x (n+1) matrix. Returns null when it is singular. */
-function solve(m) {
+export function solve(m) {
   const n = m.length;
   for (let c = 0; c < n; c++) {
     let p = c;

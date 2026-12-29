@@ -1,0 +1,16 @@
+{
+  "name": "chess-hack-moves",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A chess practice coach that follows a real board through your phone's camera.",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "start": "node tests/server.js",
+    "test": "node tests/tracker.test.js && node tests/app.test.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.50.0",
+    "three": "^0.188.0"
+  }
+}
